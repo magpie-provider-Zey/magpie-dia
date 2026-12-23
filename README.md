@@ -6,12 +6,12 @@
 
 ### 把 Dia 浏览器自带的 Claude 模型接进 magpie：加密、设备签名、真浏览器最后一跳，插件全包。
 
-[![version](https://img.shields.io/badge/version-0.1.1-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.1.2-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-7-6ea8fe)](#模型)
 [![channel](https://img.shields.io/badge/channel-Dia%20private%20protocol-2f81f7)](#它解决的三件事)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
 
-<sub>非官方 · 私人分支 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
+<sub>非官方 · 独立分支 · 维护 <a href="https://github.com/Zey0829">Zey0829</a></sub>
 
 </div>
 
@@ -282,7 +282,7 @@ node scripts/cleanup-browsers.mjs --dry
 
 ```powershell
 magpie plugin add <本仓库路径>                # 从本地装（路径指向你 clone 下来的这个目录）
-magpie plugin add github:Zey0829/magpie-dia  # 或直接从 GitHub 装
+magpie plugin add github:magpie-provider-Zey/magpie-dia  # 或直接从 GitHub 装
 magpie plugin list                           # 确认它出现在列表里
 magpie plugin rm magpie-dia                  # 卸
 ```

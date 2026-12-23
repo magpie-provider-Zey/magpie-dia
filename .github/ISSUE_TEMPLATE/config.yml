@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: 先读错误码表（ERROR-CODES.md）
-    url: https://github.com/Zey0829/magpie-dia/blob/main/ERROR-CODES.md
+    url: https://github.com/magpie-provider-Zey/magpie-dia/blob/main/ERROR-CODES.md
     about: 12 条 dia_* 错误码、静默期规则，以及两条 470 的区别（账号封禁 vs 传输层判定）
   - name: 先跑 node scripts/doctor.mjs
-    url: https://github.com/Zey0829/magpie-dia#readme
+    url: https://github.com/magpie-provider-Zey/magpie-dia#readme
     about: 一条只读命令看清浏览器、代理、网关、模型、登录态哪一层不通；报 bug 前请贴它的输出

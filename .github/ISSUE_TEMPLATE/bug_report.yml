@@ -11,7 +11,7 @@ body:
         > `authorization` / `Bearer …`、`cookie`、`x-dia-device-id`、邮箱、
         > `auth.diabrowser.com/sso?code=…&state=…` 整条地址、refreshToken。
         >
-        > 报之前请先做两件事：[读错误码表](https://github.com/Zey0829/magpie-dia/blob/main/ERROR-CODES.md)、
+        > 报之前请先做两件事：[读错误码表](https://github.com/magpie-provider-Zey/magpie-dia/blob/main/ERROR-CODES.md)、
         > 跑 `node scripts/doctor.mjs`（只读，不花额度）。这两步能解决大部分问题。
 
   - type: input

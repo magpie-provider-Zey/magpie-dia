@@ -1,6 +1,6 @@
 {
   "name": "magpie-dia",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "magpie 供应商插件：把 Dia 浏览器（diabrowser.com/forwork）自带的 Claude 模型接进 magpie —— 邮箱 SSO 登录、Watchtower 端到端加密、真浏览器最后一跳、流式与工具桥接。非官方。",
   "type": "module",
   "main": "./index.mjs",
@@ -64,10 +64,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Zey0829/magpie-dia.git"
+    "url": "git+https://github.com/magpie-provider-Zey/magpie-dia.git"
   },
-  "homepage": "https://github.com/Zey0829/magpie-dia#readme",
+  "homepage": "https://github.com/magpie-provider-Zey/magpie-dia#readme",
   "bugs": {
-    "url": "https://github.com/Zey0829/magpie-dia/issues"
+    "url": "https://github.com/magpie-provider-Zey/magpie-dia/issues"
   }
 }

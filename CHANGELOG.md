@@ -10,6 +10,7 @@
 - **日志脱敏**：空回合日志只记 `kind`、`taint`、`lastProcessedIndex` / `last_processed_msg_index`、`backend_hint`、`dropped`、事件名列表；`accumulated_risk` 原文、工具名、策略名不进日志。
 - **用例**：`tests/empty-turn.test.mjs` 扩到 11 条（三类空回合、桥接流、非流式、零帧/全丢帧、截断流、`session_metadata + error`、不重试不计熔断）；`tests/chaos.test.mjs` 新增 4 条 `classifySessionMetadata` 单测（带/不带 `accumulated_risk`、坏 JSON 不抛、非 `session_metadata` 事件）。`scripts/mutation-check.mjs` 加 2 个锚点（禁用空回合补帧；补帧分支加 `tripChatBrake`），6/6 被杀死。
 - **未验证**：未向 Dia 上游发任何请求；真上游 taint 空回合样本未复验。
+- **仓库**：迁入组织 `magpie-provider-Zey/magpie-dia`（原 `Zey0829/magpie-dia`）；`package.json` 的 repository/homepage/bugs、README 安装命令与 issue 模板链接改指新地址，版本升到 0.1.2。
 
 ## 0.1.1 — 2026-12-17（离线加固）
 
