@@ -156,13 +156,13 @@ scripts/               自检、契约快照、变异测试、排查、冒烟、
 ## 自检
 
 ```bash
-node --test "tests/**/*.test.mjs"   # 160 个用例（20 个文件）：AAD 布局、原生/纯 JS 一致、SSE 分帧与 CRLF、故障注入、桥接改写、整条链路、额度语义、风控闸、日志脱敏、宿主契约、状态文件、空回合、安全边界
+node --test "tests/**/*.test.mjs"   # 全部离线用例：AAD 布局、原生/纯 JS 一致、SSE 分帧与 CRLF、故障注入、桥接改写、整条链路、额度语义、风控闸、日志脱敏、宿主契约、状态文件、空回合三分类、安全边界
 node scripts/check.mjs              # 发布前静态检查：21 个源文件、7 个模型、0 个开关、3 种登录
 node scripts/contract-snapshot.mjs  # 契约快照：请求体字段名/类型与协议常量必须与 tests/fixtures/contract-snapshot.json 一致
-node scripts/mutation-check.mjs     # 变异测试：4 个注入错误全部应被用例杀死
+node scripts/mutation-check.mjs     # 变异测试：全部注入错误都应被用例杀死
 ```
 
-三条命令都**不联网、不需要账号**，也是 CI 跑的步骤（`.github/workflows/ci.yml`，Node 22 与 24；check 之后依次跑契约快照与变异测试）。本地复跑记录在 `docs/VERIFICATION.md`（2026-12-17：160 pass / 0 fail，20 个文件）。用例数会随开发变化，**以命令输出为准**。
+四条命令都**不联网、不需要账号**，也是 CI 跑的步骤（`.github/workflows/ci.yml`，Node 22 与 24；check 之后依次跑契约快照与变异测试）。本地复跑记录在 `docs/VERIFICATION.md`。用例数会随开发变化，**以命令输出为准**。
 
 运行时：宿主 magpie 用 **Bun** 跑插件（本仓库在 Bun 1.4.4 下 `bun test` 通过），`package.json` 的 `engines` 只约束 Node —— 因为 `check` / `test` / `doctor` 都是 Node 脚本，而 Node 22 那一格由 CI 负责。
 
@@ -181,7 +181,7 @@ node scripts/mutation-check.mjs     # 变异测试：4 个注入错误全部应�
 | 模型能回但工具不生效 | 客户端给的工具名不在上游白名单里（21 个），桥接也没接上 | 看 `docs/ERROR-CODES.md`；桥接是固定行为，不生效请提 issue |
 | 额度显示「读不到」 | 响应里没有 `trialLimit`（账号形态不同），或 `subscription/v2/usage` 回 404/5xx | 插件默认只打一次 POST、不扇出旧 GET 路径，也不编数字；去 Dia 的 Settings → Usage 看，或先跑 `node scripts/doctor.mjs` |
 | 登录窗口没弹出来 | 本机没有 Chrome/Edge，或被安全软件拦了 | 用「手动粘贴回调地址」这条路，或用 `DIA_CHROMIUM_BIN` 指一个浏览器 |
-| 200 但回答是空的 | 上游空回合（只有 `message_start` + 私有事件） | 插件补 `message_delta(stop_reason=end_turn)` + `message_stop` 并记 `empty-turn` 日志；不重试，重新发一次即可 |
+| 200 但回答是空的 | 上游空回合（只有 `message_start` + 私有事件） | 插件补 `message_delta(stop_reason=end_turn)` + `message_stop`，日志按 `session_metadata` 摘要分成 `empty-turn-taint`（taint）/ `empty-turn`（metadata-plain、no-metadata），**行为不变**；不重试、不计熔断，重新发一次即可 |
 
 完整错误码（12 条）与静默期规则见 [`ERROR-CODES.md`](ERROR-CODES.md)。
 
@@ -238,7 +238,7 @@ node scripts/cleanup-browsers.mjs --dry
 - 同一进程里并发起两个 headless 浏览器是没意义的，所以 `maxConcurrency` 给的是 2；同一个 origin 复用同一个 tab。
 - 工具桥接模式下响应改为**增量化流式**（正文逐段发出，只保留可能是桥接标签开头的尾巴），不再等整条流结束。
 - 上游的 `session_metadata` / `safety_check_result` 这类私有事件会被丢弃，不转给客户端。
-- 200 只有 `message_start` + 私有事件的空回合：流式补 `message_delta(stop_reason=end_turn)` + `message_stop` 并记 `empty-turn`；非流式返回空 `content` 的 message；都不重试。
+- 200 只有 `message_start` + 私有事件的空回合：按 `session_metadata` 摘要分 `taint` / `metadata-plain` / `no-metadata` 三类，**行为不变**——流式补 `message_delta(stop_reason=end_turn)` + `message_stop`（桥接流由改写器自己收尾，不重复补帧），非流式返回空 `content` 的 message；日志记 `empty-turn-taint`（带 `taint:true`）或 `empty-turn`，只记 `kind`、`taint`、`last_processed_msg_index`、`backend_hint`、`dropped`、事件名，不记 `accumulated_risk` 原文；都不重试、不计熔断。
 - `count_tokens` 为本地估算 `ceil(len/3.6)`，响应带 `x-magpie-estimated:1`（上游独立端点形状未证实）。
 - 只做 Anthropic 形状。客户端要 `@ai-sdk/openai-compatible` 的请走别的插件。
 
@@ -248,7 +248,7 @@ node scripts/cleanup-browsers.mjs --dry
 - 状态文件原子写、Windows 目录 ACL 收紧（当前用户 + SYSTEM）、`device.json` 损坏先备份 `.corrupt-<ts>` 再报错，不静默换身份；写失败在 stderr 警告。
 - 浏览器只连回环 CDP，端点记录校验 pid/profileDir/proxy 与 `wsUrl`；关闭前核对进程命令行包含 `profileDir`。
 - `private-capture` 默认关闭；日志递归脱敏嵌套对象/数组与值模式（Bearer/JWT/邮箱/回调 code/state/签名等）。
-- 契约快照（`tests/fixtures/contract-snapshot.json`）与 4 变异测试纳入离线自检；`package.json` 声明 `auth.keepAlive=false`、`magpie.providers.dia.risk`。
+- 契约快照（`tests/fixtures/contract-snapshot.json`）与变异测试纳入离线自检；`package.json` 声明 `auth.keepAlive=false`、`magpie.providers.dia.risk`。
 - **未做/未验证**：未向 Dia 上游发任何请求、未做真机 canary；`session_metadata` 占位与 `auto_memory:false` 只评估未改请求体；`Task`/`TodoWrite` 未加白名单；`CLIENT_VERSION` 仍是 `1.9.0 (292)` / Chrome 158；未实现 OpenAI 兼容；Windows 实际 ACL 与真实进程清理未在真机验证。
 
 ---
@@ -268,6 +268,7 @@ node scripts/cleanup-browsers.mjs --dry
 | 协议形状（AAD / 封包 / ECDH） | 已验证（离线，逐字节比对） | `tests/watchtower.test.mjs`；形状来源是第三方逆向，见 `docs/PROTOCOL.md` |
 | 加密原生实现与纯 JS 实现一致 | 已验证 | `tests/watchtower.test.mjs`「原生实现与纯 JS 实现产出同一份密文」 |
 | 离线加固（状态文件 / 风控账本 / CDP 校验 / 脱敏 / 空回合） | 离线用例通过（2026-12-17，160 用例 / 20 文件） | `tests/state.test.mjs`、`security.test.mjs`、`empty-turn.test.mjs`、`log.test.mjs`、`usage.test.mjs` |
+| 空回合三分类（taint / metadata-plain / no-metadata，行为不变） | 离线用例通过 | `tests/empty-turn.test.mjs`、`tests/chaos.test.mjs`、`scripts/mutation-check.mjs`；`docs/VERIFICATION.md` |
 | Windows 实际 ACL 收紧、真实进程清理 | **未在真机验证** | 仅静态/离线用例；见 `docs/VERIFICATION.md` |
 | 真机 canary / 真上游请求 | **未做**（本轮未向 Dia 上游发任何请求） | — |
 | Node 22 能跑测试 | **未在本机验证**（本机 Node 24.22.1） | CI 的 Node 22 / 24 矩阵会跑 |

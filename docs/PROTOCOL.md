@@ -102,12 +102,12 @@ AAD_resp = label ‖ 00 01 ‖ context ‖ u64(4)‖"POST" ‖ u64(len)‖path �
 content_block_stop / message_delta / message_stop`。另有几个 Dia 私有事件
 （`safety_check_result`、`session_metadata` 等）本插件直接丢弃。
 
-### 响应头与空回合（0.1.1 同步）
+### 响应头与空回合（0.1.2 同步）
 
 - 响应头 `x-bcny-encryption-context` 存在但解析失败 → 记 `response-context-invalid`，返回 `dia_watchtower`；缺失时仍沿用旧回退行为（用请求时的 context 尝试解密），不是硬报错。
 - `x-response-encrypted: false` 时按明文 SSE 透传。
 - 解不开的帧会被丢弃并记 `log.warn("sse-dropped", { dropped, frames })`；若一帧都没解开，缓存密钥会被清除，下次重新协商。
-- **空回合**：200 但只有 `message_start` + 私有事件（没有内容块/收尾事件）时，流式响应补发 `message_delta(stop_reason=end_turn, output_tokens=0)` + `message_stop`，并记 `log.warn("empty-turn", { events })`；非流式返回空 `content` 的 message；**不重试**。
+- **空回合**：200 但只有 `message_start` + 私有事件（没有内容块/收尾事件）时，流式响应补发 `message_delta(stop_reason=end_turn, output_tokens=0)` + `message_stop`；非流式返回空 `content` 的 message；**不重试、不计熔断**。按 `session_metadata` 摘要分三类（行为相同，仅日志不同）：`taint`（`accumulated_risk` 里有真实风险信号：`allowed_tools_state` 里任意数值 > 0 或布尔 true，或 `restriction_sources` 里有非空数组 / 非空对象 / 非空字符串 / true；全 0 的健康统计、只有进度或空字段不算；记 `empty-turn-taint`，带 `taint:true`）、`metadata-plain`（有 `session_metadata` 但无风险信号，记 `empty-turn`）、`no-metadata`（没有可用元数据，含元数据帧解不开的情况，记 `empty-turn`）。日志只记 `kind`、`taint`、`last_processed_msg_index`、`backend_hint`（前 32 字）、`dropped`、事件名列表，不记 `accumulated_risk` 原文/工具名/策略名。桥接流由改写器自己收尾并记同一分类日志；桥接非流式与非流式同样记日志。有 `content_block_start` 无 `message_stop` 的截断流、带 `error` 事件的回合、零帧（没有 `message_start`）都不补帧。
 - 工具桥接改为增量化流式：正文逐段发出，只保留可能是桥接标签开头的尾巴，不再等整条流结束。
 - `count_tokens` 请求本地估算 `ceil(len/3.6)`，响应带 `x-magpie-estimated: 1`（上游独立端点形状未证实）。
 

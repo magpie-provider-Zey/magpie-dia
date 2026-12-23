@@ -25,6 +25,85 @@ const DROP_EVENTS = new Set([
   "subagent_metadata",
 ])
 
+/**
+ * 从 `session_metadata` 里只抽摘要，给空回合分类用。
+ *
+ * 上游 200 可能只给 message_start + session_metadata（taint 空回合），
+ * 但 accumulated_risk 原文可能带工具名/策略名，不能进日志、也不能透给客户端。
+ * 坏 JSON 或非对象一律返回 present:false，不抛。
+ *
+ * risk：accumulated_risk 里有真实的风险信号：
+ *   · allowed_tools_state 里任意数值 > 0 或布尔 true（全 0 的健康样本不算）
+ *   · restriction_sources 里有非空数组 / 非空对象 / 非空字符串 / true 值
+ * 只有 last_processed_msg_index、url_trust_state 之类的进度或空字段不算风险。
+ */
+export function classifySessionMetadata(json) {
+  const empty = { present: false, risk: false, lastProcessedIndex: null, backend: "" }
+  let raw
+  try {
+    raw = typeof json === "string" ? JSON.parse(json) : json
+  } catch {
+    return empty
+  }
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
+  if (!isObject(raw)) return empty
+
+  const backend = typeof raw.backend_hint === "string" ? raw.backend_hint.slice(0, 32) : ""
+  const riskState = raw.accumulated_risk
+  const lastRaw = isObject(riskState) ? riskState.last_processed_msg_index : undefined
+  const lastProcessedIndex = typeof lastRaw === "number" && Number.isFinite(lastRaw) ? lastRaw : null
+  // 递归找「有分量的值」：数值 > 0、布尔 true、非空字符串；空对象 / 空数组 / 0 / false 都不算。
+  const hasSignal = (v, depth = 0) => {
+    if (depth > 6) return false
+    if (typeof v === "number") return Number.isFinite(v) && v > 0
+    if (typeof v === "boolean") return v
+    if (typeof v === "string") return v.trim() !== ""
+    if (Array.isArray(v)) return v.some((x) => hasSignal(x, depth + 1))
+    if (isObject(v)) return Object.values(v).some((x) => hasSignal(x, depth + 1))
+    return false
+  }
+  const risk =
+    isObject(riskState) &&
+    (hasSignal(riskState.allowed_tools_state) || hasSignal(riskState.restriction_sources))
+
+  return { present: true, risk, lastProcessedIndex, backend }
+}
+
+/** 出现任一即视为上游已经给出了这一轮的内容/收尾，不再是空回合。 */
+const TURN_CONTENT_EVENTS = new Set([
+  "content_block_start",
+  "content_block_delta",
+  "content_block_stop",
+  "message_delta",
+  "message_stop",
+  "error",
+])
+
+/**
+ * 空回合三分类：只看事件名与 session_metadata 摘要，不读原始 payload。
+ *   有 message_start 且没有任何内容/收尾事件时：
+ *     meta 无（或不可用）       → no-metadata
+ *     meta 有且 risk=true       → taint
+ *     meta 有但 risk=false      → metadata-plain
+ *   其它情况（正常回合、零帧、截断但有内容）返回 null，不补帧也不记空回合日志。
+ */
+export function classifyEmptyTurn(events, sessionMeta = []) {
+  const names = [...new Set((events || []).map((f) => f?.event).filter(Boolean))]
+  if (!names.includes("message_start")) return null
+  if (names.some((name) => TURN_CONTENT_EVENTS.has(name))) return null
+  const meta = Array.isArray(sessionMeta) && sessionMeta.length > 0 ? sessionMeta[sessionMeta.length - 1] : null
+  if (!meta || meta.present !== true) {
+    return { kind: "no-metadata", taint: false, lastProcessedIndex: null, backendHint: "", events: names }
+  }
+  return {
+    kind: meta.risk === true ? "taint" : "metadata-plain",
+    taint: meta.risk === true,
+    lastProcessedIndex: meta.lastProcessedIndex ?? null,
+    backendHint: typeof meta.backend === "string" ? meta.backend : "",
+    events: names,
+  }
+}
+
 export function chatHeaders({ token, deviceHeader, context, kms, messageId, sessionId }) {
   const traceId = globalThis.crypto.randomUUID().replace(/-/g, "")
   const spanId = traceId.slice(0, 16)
@@ -237,6 +316,7 @@ export function createSseDecryptor({ sessionKey, context, path = CHAT_PATH, stat
   let eventName = ""
   let dropped = 0
   let passedThrough = 0
+  const sessionMeta = []
 
   return {
     get dropped() {
@@ -247,6 +327,10 @@ export function createSseDecryptor({ sessionKey, context, path = CHAT_PATH, stat
     },
     get seq() {
       return seq
+    },
+    /** 解到的 session_metadata 摘要（只记分类字段，不存原文）。 */
+    get sessionMeta() {
+      return sessionMeta.slice()
     },
     push(chunk) {
       buffer += chunk
@@ -306,7 +390,10 @@ export function createSseDecryptor({ sessionKey, context, path = CHAT_PATH, stat
         }
         if (DROP_EVENTS.has(frameEvent)) {
           // 平时丢弃，但先把「跟额度有关的字段」记一眼 —— 额度到底在不在这些事件里，得看数据
-          capturePrivateEvent(frameEvent, plain.toString("utf8"))
+          const plainText = plain.toString("utf8")
+          capturePrivateEvent(frameEvent, plainText)
+          // session_metadata 不往 out 流里加事件，只留摘要给空回合分类
+          if (frameEvent === "session_metadata") sessionMeta.push(classifySessionMetadata(plainText))
           continue
         }
         out.push({ event: frameEvent, json: plain.toString("utf8") })

@@ -43,6 +43,20 @@ const MUTATIONS = [
     to: "legacyFallback = true,",
     test: "tests/usage.test.mjs",
   },
+  {
+    name: "空回合不再补合法收尾",
+    file: "index.mjs",
+    from: "if (wantedStream && !rewriter && emptyTurn) {",
+    to: "if (false && wantedStream && !rewriter && emptyTurn) {",
+    test: "tests/empty-turn.test.mjs",
+  },
+  {
+    name: "空回合被当成熔断信号（tripChatBrake）",
+    file: "index.mjs",
+    from: "const emptyTurn = classifyEmptyTurn(collected, decryptor.sessionMeta)",
+    to: "const emptyTurn = classifyEmptyTurn(collected, decryptor.sessionMeta); if (emptyTurn) tripChatBrake(accountKeyFor(fresh), \"blocked\")",
+    test: "tests/empty-turn.test.mjs",
+  },
 ]
 
 let survived = 0

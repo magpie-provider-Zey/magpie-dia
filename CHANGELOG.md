@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.1.2 — 未发布（2026-12-23）
+
+空回合三分类：把「200 只有 message_start + 私有事件」拆成 taint / metadata-plain / no-metadata 三种，只加分类与日志，**行为不变**（不加错误码、不改协议与 HTTP 形状、不重试、不计熔断）。
+
+- **分类**：`src/client.mjs` 新增并导出 `classifySessionMetadata(json)`：坏 JSON / 非对象不抛，返回 `{ present, risk, lastProcessedIndex, backend }`。`risk` 判定：`accumulated_risk` 里有真实风险信号——`allowed_tools_state` 里任意数值 > 0 或布尔 true，或 `restriction_sources` 里有非空数组 / 非空对象 / 非空字符串 / true 值；全 0 的健康统计、只有 `last_processed_msg_index` / `url_trust_state` 等进度或空字段不算。`backend` 取 `backend_hint` 前 32 字。解密器丢 `session_metadata` 时把摘要记到 `sessionMeta`（不往 out 流里加事件，私有事件照旧丢弃）。
+- **判定**：`classifyEmptyTurn(events, sessionMeta)`（`src/client.mjs`）：有 `message_start` 且没有 `content_block_start` / `content_block_delta` / `content_block_stop` / `message_delta` / `message_stop` / `error` 任一时：`meta` 有且 `risk=true` → `taint`（日志事件 `empty-turn-taint`，带 `taint:true`、`last_processed_msg_index`、`backend_hint`、`dropped`）；`meta` 无 → `no-metadata`；`meta` 有且 `risk=false` → `metadata-plain`（两者日志事件 `empty-turn`）。`decryptor.dropped>0` 且没有可用元数据时归 `no-metadata`，不标 taint。
+- **路径一致**：流式非桥接（补 `message_delta(stop_reason=end_turn, output_tokens=0)` + `message_stop`）、流式桥接（`rewriter.finish()` 自己收尾，不重复补帧，但记分类日志）、非流式 / 桥接非流式（`aggregate` / `bridgedMessageFrom` 返回合法空 message，也记分类日志）三条路径都走同一分类。有 `content_block_start` 但没 `message_stop` 的截断流、`session_metadata + error`、零帧（没有 `message_start`）都不补帧，行为不变。保留 `sse-dropped` / `forgetKey`。
+- **日志脱敏**：空回合日志只记 `kind`、`taint`、`lastProcessedIndex` / `last_processed_msg_index`、`backend_hint`、`dropped`、事件名列表；`accumulated_risk` 原文、工具名、策略名不进日志。
+- **用例**：`tests/empty-turn.test.mjs` 扩到 11 条（三类空回合、桥接流、非流式、零帧/全丢帧、截断流、`session_metadata + error`、不重试不计熔断）；`tests/chaos.test.mjs` 新增 4 条 `classifySessionMetadata` 单测（带/不带 `accumulated_risk`、坏 JSON 不抛、非 `session_metadata` 事件）。`scripts/mutation-check.mjs` 加 2 个锚点（禁用空回合补帧；补帧分支加 `tripChatBrake`），6/6 被杀死。
+- **未验证**：未向 Dia 上游发任何请求；真上游 taint 空回合样本未复验。
+
 ## 0.1.1 — 2026-12-17（离线加固）
 
 本轮只做离线改动与离线验证；**未向 Dia 上游发任何请求**，未做真机 canary。

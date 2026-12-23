@@ -27,7 +27,7 @@
 | 19 | 状态目录只读 | 磁盘权限 | 原子写；Windows 目录 ACL 收紧（当前用户 + SYSTEM）；`device.json` 写失败在 stderr 警告，损坏/不可读先备份 `.corrupt-<ts>` 再报错，不静默换身份 | stderr 警告 / 报错 | 4 | 2 | Windows 实际 ACL 与真实进程清理未在真机验证 |
 | 20 | 系统时钟偏移大 | 本机时间错 | 设备签名时间戳旧 → 上游可能拒；`doctor` 用 `device.json` mtime 做系统时钟粗检 | `doctor` 一行提示 | 4 | 3 | 只做了粗略检查（未验证真机回拨场景） |
 | 21 | 后台浏览器聊完不走 | 只要聊过一次，那台 headless 浏览器就一直挂着 | 空闲 `DIA_BROWSER_IDLE_MS`（默认 10 分钟）后连子进程一起关；额度路径只复用不新起 | 任务管理器里看得到进程消失 | 2 | 1 | 无（`DIA_BROWSER_IDLE_MS=0` 可恢复旧行为） |
-| 22 | 上游 200 空回合 | 只有 `message_start` + 私有事件 | 流式补 `message_delta(stop_reason=end_turn)` + `message_stop` 并记 `empty-turn`；非流式返回空 content；不重试 | 日志 `empty-turn` | 2 | 1 | 真上游是否仍会空回合未验证 |
+| 22 | 上游 200 空回合 | 只有 `message_start` + 私有事件 | 流式补 `message_delta(stop_reason=end_turn)` + `message_stop`（桥接流由改写器自己收尾，不重复补帧）；非流式返回空 content；按 `session_metadata` 摘要分 `taint`（记 `empty-turn-taint`，`taint:true`）/ `metadata-plain` / `no-metadata`（记 `empty-turn`），日志只记摘要不记 `accumulated_risk` 原文；不重试、不计熔断 | 日志 `empty-turn-taint` / `empty-turn`（带 `kind`、`taint`、`dropped`） | 2 | 1 | 真上游是否仍会空回合未验证 |
 | 23 | 短命宿主丢失冷却 | 每次调用常是新进程 | 聊天/登录账本 `chat-brake.json`（额度独立 `usage:` 键）、续期 `refresh-brake.json`、探测 `probe-brake.json` 落盘，按账号分开 | `doctor` 冷却行 | 5 | 1 | 无 |
 | 24 | 470 两类混淆 | body 同时带 `suspicious_activity` 与 `counterabuse` message | 先看 message：含 `counterabuse` 归传输层；账号关键词或只有 `suspicious_activity` 归账号级 | 分类用例 + 变异测试 | 4 | 1 | 真上游分类样本未复验 |
 | 25 | 响应 `x-bcny-encryption-context` 解析失败 | 上游上下文头异常 | 记 `response-context-invalid` 并返回 `dia_watchtower`；头缺失沿用旧回退 | 错误码 + 日志 | 3 | 1 | 上游头缺失路径未硬报错（有意保留） |

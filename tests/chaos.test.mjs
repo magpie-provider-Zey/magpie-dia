@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { createSseDecryptor } from "../src/client.mjs"
+import { classifySessionMetadata, createSseDecryptor } from "../src/client.mjs"
 import { createBridgeRewriter } from "../src/bridge-stream.mjs"
 import { aeadSeal, buildResponseEventAad } from "../src/watchtower.mjs"
 
@@ -90,4 +90,98 @@ test("桥接改写器：正文里出现类似标签的普通文本（不闭合�
   const out = rw.push({ event: "content_block_delta", json: JSON.stringify(textDelta("，这里只是说明")) }).join("") + rw.finish().join("")
   const texts = [...out.matchAll(/"text":"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`)).join("")
   assert.match(texts, /这里只是说明/)
+})
+
+// ── session_metadata 摘要分类（空回合 taint 判定） ─────────────────────
+
+test("classifySessionMetadata：带 accumulated_risk 且有关键字段 → risk=true 并抽出摘要", () => {
+  const a = classifySessionMetadata(
+    JSON.stringify({
+      backend_hint: "aig-claude-bedrock-very-long-backend-name",
+      accumulated_risk: {
+        last_processed_msg_index: 4,
+        restriction_sources: { "destructive:true": ["taint_any_destructive"] },
+        allowed_tools_state: { arbitrary_execution: { constrained: 1 } },
+        secret_extra: "不改进日志的东西",
+      },
+    }),
+  )
+  assert.equal(a.present, true)
+  assert.equal(a.risk, true)
+  assert.equal(a.lastProcessedIndex, 4)
+  assert.equal(a.backend.length, 32, "backend_hint 只留前 32 字")
+  assert.equal(a.backend, "aig-claude-bedrock-very-long-bac")
+  assert.equal("accumulated_risk" in a, false, "返回值里不带原文")
+
+  // 单靠 allowed_tools_state 里的计数 > 0 也判 risk
+  assert.equal(classifySessionMetadata({ accumulated_risk: { allowed_tools_state: { Bash: true } } }).risk, true)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { allowed_tools_state: { arbitrary_execution: { constrained: 1 } } } }).risk, true)
+  // 单靠 restriction_sources 里有非空限制也判 risk
+  assert.equal(classifySessionMetadata({ accumulated_risk: { restriction_sources: { "destructive:true": ["taint_any_destructive"] } } }).risk, true)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { restriction_sources: { p: "x" } } }).risk, true)
+})
+
+test("classifySessionMetadata：没有 accumulated_risk / 全 0 健康样本 / 只有进度字段 → risk=false", () => {
+  assert.deepEqual(classifySessionMetadata({ backend_hint: "b" }), {
+    present: true,
+    risk: false,
+    lastProcessedIndex: null,
+    backend: "b",
+  })
+  assert.equal(classifySessionMetadata({ accumulated_risk: {} }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: null }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { allowed_tools_state: {} } }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { restriction_sources: {} } }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { restriction_sources: { p: [] } } }).risk, false, "空数组不算")
+  // issue #1 的排除实验：健康样本 allowed_tools_state 全 0，多字段但无风险 → metadata-plain
+  const healthy = classifySessionMetadata({
+    backend_hint: "aig-claude-bedrock",
+    accumulated_risk: {
+      allowed_tools_state: {
+        arbitrary_execution: { constrained: 0 },
+        destructive: { true: 0 },
+        untrusted_destination_exfil: { direct: 0, indirect: 0 },
+      },
+      restriction_sources: {},
+      dlp_token_window: 9,
+      url_trust_state: {},
+      last_processed_msg_index: 3,
+    },
+  })
+  assert.equal(healthy.present, true)
+  assert.equal(healthy.risk, false, "全 0 的健康统计不是 taint")
+  assert.equal(healthy.lastProcessedIndex, 3)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { last_processed_msg_index: 3, url_trust_state: {} } }).risk, false, "只有进度字段不算")
+  assert.equal(classifySessionMetadata({ accumulated_risk: { last_processed_msg_index: "3", x: 1 } }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { last_processed_msg_index: Infinity, x: 1 } }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: { last_processed_msg_index: NaN, x: 1 } }).risk, false)
+  assert.equal(classifySessionMetadata({ accumulated_risk: [] }).risk, false, "数组不是对象")
+  assert.equal(classifySessionMetadata({ backend_hint: 123 }).backend, "")
+  // 数字 0 是合法的有限数，不能被当成「没有」
+  assert.equal(classifySessionMetadata({ accumulated_risk: { last_processed_msg_index: 0 } }).lastProcessedIndex, 0)
+})
+
+test("classifySessionMetadata：坏 JSON / 非对象不抛，present=false", () => {
+  const bad = { present: false, risk: false, lastProcessedIndex: null, backend: "" }
+  for (const input of ["{oops", "", null, undefined, "null", "123", "[]", 42, JSON.stringify([1, 2]), JSON.stringify("str")]) {
+    assert.deepEqual(classifySessionMetadata(input), bad, `输入 ${JSON.stringify(input)} 应返回 present=false`)
+  }
+})
+
+test("classifySessionMetadata：非 session_metadata 事件在解密器里不留摘要；session_metadata 只留摘要", () => {
+  const d = createSseDecryptor({ sessionKey: KEY, context: CTX, path: PATH })
+  // subagent_metadata / safety_check_result 也是丢弃事件，但不能被当成 session_metadata
+  d.push(frame(0, "subagent_metadata", { backend_hint: "x", accumulated_risk: { allowed_tools_state: { a: 1 } } }))
+  d.push(frame(1, "safety_check_result", { result: "allowed", backend_hint: "y" }))
+  assert.deepEqual(d.sessionMeta, [], "非 session_metadata 不记摘要")
+
+  const out = d.push(
+    frame(2, "session_metadata", { backend_hint: "b1", accumulated_risk: { restriction_sources: { p: 1 } } }) +
+      frame(3, "session_metadata", "不是对象" ),
+  )
+  assert.equal(out.length, 0, "session_metadata 仍然不进 out 流")
+  assert.equal(d.sessionMeta.length, 2)
+  assert.deepEqual(d.sessionMeta[0], { present: true, risk: true, lastProcessedIndex: null, backend: "b1" })
+  assert.equal(d.sessionMeta[1].present, false, "坏元数据记成 present=false，不崩")
+  assert.equal(JSON.stringify(d.sessionMeta).includes("restriction_sources"), false, "摘要里不带原文")
 })

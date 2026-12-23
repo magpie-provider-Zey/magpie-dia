@@ -29,6 +29,7 @@ import {
   bridgeSection,
   buildPayload,
   chatHeaders,
+  classifyEmptyTurn,
   createSseDecryptor,
   estimateTokens,
   extractToolCalls,
@@ -701,12 +702,24 @@ export const DiaPlugin = async (input = {}) => {
             } else {
               controller.enqueue(encoder.encode(JSON.stringify(aggregate(collected, model))))
             }
-            const sawTurn = collected.some((f) =>
-              ["content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop", "error"].includes(f.event),
-            )
-            if (wantedStream && !rewriter && !sawTurn && collected.some((f) => f.event === "message_start")) {
-              // 上游 taint 空回合：200 但只有 message_start + 私有事件。补一个合法收尾，别给半截流。
-              log.warn("empty-turn", { events: [...new Set(collected.map((f) => f.event))].join(",") })
+            const emptyTurn = classifyEmptyTurn(collected, decryptor.sessionMeta)
+            if (emptyTurn) {
+              // 只记分类摘要：不写 accumulated_risk 原文、工具名或策略名。
+              log.warn(emptyTurn.taint ? "empty-turn-taint" : "empty-turn", {
+                kind: emptyTurn.kind,
+                taint: emptyTurn.taint,
+                lastProcessedIndex: emptyTurn.lastProcessedIndex,
+                last_processed_msg_index: emptyTurn.lastProcessedIndex,
+                backend_hint: emptyTurn.backendHint,
+                dropped: decryptor.dropped,
+                events: emptyTurn.events.join(","),
+              })
+            }
+            // 空回合（taint / metadata-plain / no-metadata 行为相同）：200 但只有 message_start + 私有事件。
+            // 桥接流由 rewriter.finish() 自己收尾，不重复补帧；非流式返回合法空 message。
+            // 不重试、不计熔断 —— 上游没给内容，再发一次只是往风控上撞。
+            // 零帧（没有 message_start）与截断但有内容事件的流都不算空回合，不补帧。
+            if (wantedStream && !rewriter && emptyTurn) {
               controller.enqueue(
                 encoder.encode(
                   sseRaw(

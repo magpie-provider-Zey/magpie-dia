@@ -1,6 +1,19 @@
 # 验收记录
 
-按证据档位分栏，不跨档。**2026-12-17 复跑记录在最上面；以下 2026-12-09 各节均为历史记录**，数字（125 用例 / 16 源文件等）只代表当时状态。
+按证据档位分栏，不跨档。**2026-12-23 复跑记录在最上面；以下 2026-12-17、2026-12-09 各节均为历史记录**，数字（160 用例 / 125 用例 / 16 源文件等）只代表当时状态。
+
+## 2026-12-23 空回合三分类（离线，Node v24.22.1，不联网）
+
+| 项 | 命令 | 结果 | 档位 |
+|---|---|---|---|
+| 语法 | `node --check index.mjs src/client.mjs` | 通过 | 已跑 |
+| 全部用例 | `node --test "tests/**/*.test.mjs"` | **173 tests / 173 pass / 0 fail**（20 个用例文件） | 已跑 |
+| 静态自检 | `node scripts/check.mjs` | 通过：21 个源文件、7 个模型、0 个开关、3 种登录 | 已跑 |
+| 契约快照 | `node scripts/contract-snapshot.mjs` | 一致（协议/请求形状未变） | 已跑 |
+| 变异测试 | `node scripts/mutation-check.mjs` | 6/6 被杀死（新增：禁用空回合补帧；空回合分支加 `tripChatBrake`） | 已跑 |
+| 空回合三分类覆盖 | `tests/empty-turn.test.mjs`、`tests/chaos.test.mjs` | taint（日志 `empty-turn-taint`、`taint:true`、无 `accumulated_risk` 原文、`brakeState().until===0`、第二次请求仍到 transport）、metadata-plain、no-metadata、桥接流空回合只一个 `message_delta`/`message_stop`、非流式记日志、零帧/全丢帧不补帧、截断流不补帧、`session_metadata + error` 不补帧；`classifySessionMetadata` 坏 JSON 不抛、非 `session_metadata` 事件不留摘要 | 已跑 |
+
+行为不变：不加错误码、不改协议/HTTP 形状、不重试、不计熔断。真上游的 taint 空回合样本**未复验**。
 
 ## 2026-12-17 离线复跑（Node v24.22.1，本机，不联网、不发上游请求）
 
