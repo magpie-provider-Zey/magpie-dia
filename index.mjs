@@ -53,6 +53,16 @@ import { fetchUsage } from "./src/usage.mjs"
 const STATE_DIR = process.env.DIA_STATE_DIR || path.join(os.homedir(), ".config", "magpie", "dia")
 const KEY_TTL_MS = 20 * 60 * 1000
 
+/** 统一的 JSON 错误响应：带上导致这次失败的模型 id（响应头 + JSON），
+ *  上游 400/404/429 也能一眼看出是哪个 id。 */
+function errorResponse(err, { fallbackStatus = 502, model = "", headers = {} } = {}) {
+  const mapped = anthropicError(err, fallbackStatus, model)
+  const outHeaders = { "content-type": "application/json", ...headers }
+  const safeModel = String(model || "").replace(/[^\x20-\x7e]/g, "").trim().slice(0, 128)
+  if (safeModel) outHeaders["x-magpie-error-model"] = safeModel
+  return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: outHeaders })
+}
+
 /**
  * 续期冷却要落盘，而且要**按账号分开记**。
  * magpie 的插件宿主很短命 —— 每次调用常常是新进程，进程内的闸门跨不过去，
@@ -493,14 +503,12 @@ export const DiaPlugin = async (input = {}) => {
   async function doChat(requestInput, init, getAuth) {
     const fresh = await getAuth()
     if (!fresh?.access) {
-      const mapped = anthropicError(new DiaError("Dia 未登录。", { code: CODES.UNAUTHORIZED }), 401)
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(new DiaError("Dia 未登录。", { code: CODES.UNAUTHORIZED }), { fallbackStatus: 401 })
     }
     const accountKey = accountKeyFor(fresh)
     const braked = runtime.chatBrakes.check(accountKey)
     if (braked) {
-      const mapped = anthropicError(brakedToError(braked))
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(brakedToError(braked))
     }
 
     const url = typeof requestInput === "string" ? requestInput : requestInput?.url || String(requestInput)
@@ -521,26 +529,28 @@ export const DiaPlugin = async (input = {}) => {
     try {
       incoming = JSON.parse(rawBody)
     } catch {
-      const mapped = anthropicError(new DiaError("请求体不是 JSON。", { code: CODES.BAD_REQUEST }), 400)
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(new DiaError("请求体不是 JSON。", { code: CODES.BAD_REQUEST }), { fallbackStatus: 400 })
     }
+
+    const requestedModel = typeof incoming?.model === "string" ? incoming.model : ""
 
     // 模型名先对一遍：不认识就回 404 —— 宿主看到 404 只搁置这一个模型，
     // 回 400 会让整个 provider 看起来坏掉。
     const known = MODELS.find((m) => m.id === (incoming.model || ""))
     if (!known) {
-      const mapped = anthropicError(
+      return errorResponse(
         new DiaError(`Dia 没有这个模型：${incoming.model || "(空)"}。可用：${MODELS.map((m) => m.id).join(", ")}`, {
           code: CODES.BAD_REQUEST,
           status: 404,
         }),
-        404,
+        { fallbackStatus: 404, model: requestedModel },
       )
-      return new Response(JSON.stringify(mapped.body), { status: 404, headers: { "content-type": "application/json" } })
     }
     if (!Array.isArray(incoming.messages) || incoming.messages.length === 0) {
-      const mapped = anthropicError(new DiaError("messages 不能为空。", { code: CODES.BAD_REQUEST, status: 400 }), 400)
-      return new Response(JSON.stringify(mapped.body), { status: 400, headers: { "content-type": "application/json" } })
+      return errorResponse(new DiaError("messages 不能为空。", { code: CODES.BAD_REQUEST, status: 400 }), {
+        fallbackStatus: 400,
+        model: known.id,
+      })
     }
     // 超出模型自己的输出上限时夹住，而不是让上游 400
     if (Number(incoming.max_tokens) > known.output) incoming = { ...incoming, max_tokens: known.output }
@@ -564,7 +574,7 @@ export const DiaPlugin = async (input = {}) => {
 
     const headers = new Headers(init?.headers || {})
     const sessionId = headers.get("x-magpie-session") || globalThis.crypto.randomUUID()
-    const model = String(incoming.model || "claude-opus-5-5")
+    const model = known.id
 
     // 上下文的两个卫生动作：先修 tool_use/tool_result 配对（上游见到半截直接 400），
     // 再按预算裁历史（长对话不裁会被上游自己截，截在奇怪的边界上）。
@@ -584,8 +594,7 @@ export const DiaPlugin = async (input = {}) => {
       if (err?.code === CODES.BANNED) tripChatBrake(accountKey, "banned")
       else if (err?.code === CODES.COUNTERABUSE) tripChatBrake(accountKey, "counterabuse")
       else if (err?.code === CODES.BLOCKED) tripChatBrake(accountKey, "blocked")
-      const mapped = anthropicError(err)
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(err, { model })
     }
 
     const context = newContext()
@@ -612,8 +621,7 @@ export const DiaPlugin = async (input = {}) => {
       if (err?.code === CODES.BANNED) tripChatBrake(accountKey, "banned")
       else if (err?.code === CODES.COUNTERABUSE) tripChatBrake(accountKey, "counterabuse")
       else if (err?.code === CODES.BLOCKED) tripChatBrake(accountKey, "blocked")
-      const mapped = anthropicError(err)
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(err, { model })
     }
 
     if (!res.ok) {
@@ -636,13 +644,12 @@ export const DiaPlugin = async (input = {}) => {
             status: res.status,
             body: text.slice(0, 400),
           })
-      const mapped = anthropicError(err)
-      const outHeaders = { "content-type": "application/json" }
+      const outHeaders = {}
       if (authIssue || semantic?.code === CODES.UNAUTHORIZED) outHeaders["X-Magpie-Sign-In"] = "expired"
       // 限流把上游的等待时间原样带回去，宿主据此换号或让路
       const retryAfter = res.headers.get("retry-after")
       if (retryAfter) outHeaders["Retry-After"] = retryAfter
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: outHeaders })
+      return errorResponse(err, { model, headers: outHeaders })
     }
 
     runtime.chatBrakes.reset(accountKey) // 真拿到 200 就说明这个号这条路是通的
@@ -663,16 +670,14 @@ export const DiaPlugin = async (input = {}) => {
         respContext = parseContextHeader(respCtxHeader)
       } catch {
         log.warn("response-context-invalid", { bytes: String(respCtxHeader).length })
-        const mapped = anthropicError(new DiaError("上游响应的 x-bcny-encryption-context 无法解析。", { code: CODES.WATCHTOWER }))
-        return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+        return errorResponse(new DiaError("上游响应的 x-bcny-encryption-context 无法解析。", { code: CODES.WATCHTOWER }), { model })
       }
     }
 
     const decryptor = createSseDecryptor({ sessionKey: session.sessionKey, context: respContext, path: CHAT_PATH })
     const reader = res.body?.getReader?.()
     if (!reader) {
-      const mapped = anthropicError(new DiaError("上游没有返回流。", { code: CODES.UPSTREAM }))
-      return new Response(JSON.stringify(mapped.body), { status: mapped.status, headers: { "content-type": "application/json" } })
+      return errorResponse(new DiaError("上游没有返回流。", { code: CODES.UPSTREAM }), { model })
     }
 
     const textDecoder = new TextDecoder()

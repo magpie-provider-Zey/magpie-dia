@@ -6,7 +6,7 @@
 
 ### 把 Dia 浏览器自带的 Claude 模型接进 magpie：加密、设备签名、真浏览器最后一跳，插件全包。
 
-[![version](https://img.shields.io/badge/version-0.1.2-111111)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.1.3-111111)](CHANGELOG.md)
 [![models](https://img.shields.io/badge/models-7-6ea8fe)](#模型)
 [![channel](https://img.shields.io/badge/channel-Dia%20private%20protocol-2f81f7)](#它解决的三件事)
 [![license](https://img.shields.io/badge/license-MIT-111111)](LICENSE)
@@ -102,9 +102,10 @@ Dia 的聊天不是「发一个 HTTP 请求」那么简单，直连要同时过�
 | `claude-opus-5-5` | 默认首选，200K 上下文 |
 | `claude-opus-5` / `claude-opus-4-8` / `claude-opus-4-6` | 同族 |
 | `claude-sonnet-5-5` / `claude-sonnet-5` | 快一些 |
-| `claude-haiku-5-5` | 最轻 |
+| `claude-haiku-5-5` | 最轻；2026-12-09 真对话里回过 thinking + 正文，`reasoning` 位为 `true` |
 
 上游没有「列模型」端点，这张表是静态的（共 7 个）。账号实际能调哪些，以 Dia 自己的界面为准。
+公开 id 与发往上游的模型 id 一一相同（`api.id`、请求体 `model` 都不做别名映射或回退旧裸 id）。
 
 ---
 
@@ -184,6 +185,8 @@ node scripts/mutation-check.mjs     # 变异测试：全部注入错误都应被
 | 200 但回答是空的 | 上游空回合（只有 `message_start` + 私有事件） | 插件补 `message_delta(stop_reason=end_turn)` + `message_stop`，日志按 `session_metadata` 摘要分成 `empty-turn-taint`（taint）/ `empty-turn`（metadata-plain、no-metadata），**行为不变**；不重试、不计熔断，重新发一次即可 |
 
 完整错误码（12 条）与静默期规则见 [`ERROR-CODES.md`](ERROR-CODES.md)。
+
+错误响应会带上导致这次失败的模型 id：响应头 `x-magpie-error-model`，JSON 顶层 `model` 与 `error.model`（发往上游的实际 id）。本地拦截（未登录、冷却、未知模型 404、空 messages 400）和上游 400/404/429 都带，能直接看出是哪个 id 出错。
 
 ### 自检脚本
 
@@ -269,6 +272,7 @@ node scripts/cleanup-browsers.mjs --dry
 | 加密原生实现与纯 JS 实现一致 | 已验证 | `tests/watchtower.test.mjs`「原生实现与纯 JS 实现产出同一份密文」 |
 | 离线加固（状态文件 / 风控账本 / CDP 校验 / 脱敏 / 空回合） | 离线用例通过（2026-12-17，160 用例 / 20 文件） | `tests/state.test.mjs`、`security.test.mjs`、`empty-turn.test.mjs`、`log.test.mjs`、`usage.test.mjs` |
 | 空回合三分类（taint / metadata-plain / no-metadata，行为不变） | 离线用例通过 | `tests/empty-turn.test.mjs`、`tests/chaos.test.mjs`、`scripts/mutation-check.mjs`；`docs/VERIFICATION.md` |
+| 模型 id 排查（2026-12-24） | 无映射错误；haiku `reasoning` 改 true；错误带模型 id（离线用例） | `tests/plugin.test.mjs`、`tests/errors.test.mjs`、`tests/e2e.test.mjs`；`docs/VERIFICATION.md` 顶部 |
 | Windows 实际 ACL 收紧、真实进程清理 | **未在真机验证** | 仅静态/离线用例；见 `docs/VERIFICATION.md` |
 | 真机 canary / 真上游请求 | **未做**（本轮未向 Dia 上游发任何请求） | — |
 | Node 22 能跑测试 | **未在本机验证**（本机 Node 24.22.1） | CI 的 Node 22 / 24 矩阵会跑 |

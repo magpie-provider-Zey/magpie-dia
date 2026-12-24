@@ -42,6 +42,15 @@ test("状态码不合法时退回 502，不把 0 或 200 当错误码发出去",
   assert.equal(anthropicError(new DiaError("x", { status: 401 })).status, 401)
 })
 
+test("错误信封带模型 id：顶层与 error 里都有，没传就不出现", () => {
+  const mapped = anthropicError(new DiaError("x", { status: 400 }), 502, "claude-haiku-5-5")
+  assert.equal(mapped.body.model, "claude-haiku-5-5")
+  assert.equal(mapped.body.error.model, "claude-haiku-5-5")
+  const plain = anthropicError(new DiaError("x"))
+  assert.equal("model" in plain.body, false)
+  assert.equal("model" in plain.body.error, false)
+})
+
 test("describe 对非 DiaError 也不炸", () => {
   const out = describe(new Error("boom"))
   assert.equal(out.code, CODES.UPSTREAM)

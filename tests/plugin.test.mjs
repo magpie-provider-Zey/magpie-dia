@@ -5,6 +5,8 @@ import path from "node:path"
 import test from "node:test"
 
 import { DiaPlugin } from "../index.mjs"
+import { MODELS } from "../src/constants.mjs"
+import { buildPayload } from "../src/client.mjs"
 
 // 续期冷却会写进状态目录；用例不许碰用户真实的那一份。
 process.env.DIA_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "dia-test-state-"))
@@ -72,6 +74,22 @@ test("provider.models 的每条都有 capabilities 五个模态布尔（漏了�
     assert.equal(model.api.npm, "@ai-sdk/anthropic")
     assert.ok(model.limit.context > 0)
     assert.equal(model.tag, "200K", `${id}: 目录里的模型也要带 tag`)
+  }
+})
+
+test("模型目录：公开 id 与发上游的 id 一一相同，7 个模型都声明 reasoning", async () => {
+  const cfg = {}
+  hooks.config(cfg)
+  const catalog = await hooks.provider.models({}, {})
+  assert.deepEqual(Object.keys(catalog).sort(), MODELS.map((m) => m.id).sort())
+  for (const model of MODELS) {
+    // 公开 id 就是发给上游的 id：api.id、payload.model 都不做别名映射
+    assert.equal(catalog[model.id].api.id, model.id, `${model.id}: api.id 必须等于公开 id`)
+    const payload = buildPayload({ model: model.id, messages: [] }, { model: model.id, deviceId: "d", sessionId: "s" })
+    assert.equal(payload.model, model.id, `${model.id}: 请求体里的上游模型 id 被改了`)
+    // claude-haiku-5-5 在 2026-12-09 真对话里回过 thinking + 正文，能力位不能写死 false
+    assert.equal(cfg.provider.dia.models[model.id].reasoning, true, `${model.id}: config 钩子 reasoning`)
+    assert.equal(catalog[model.id].capabilities.reasoning, true, `${model.id}: provider.models reasoning`)
   }
 })
 

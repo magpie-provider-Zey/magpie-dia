@@ -275,6 +275,9 @@ test("不认识的模型回 404：宿主只搁置这一个模型，不会把 pro
   assert.equal(res.status, 404)
   const body = await res.json()
   assert.match(body.error.message, /没有这个模型/)
+  assert.equal(body.model, "dia-not-a-model")
+  assert.equal(body.error.model, "dia-not-a-model")
+  assert.equal(res.headers.get("x-magpie-error-model"), "dia-not-a-model")
   assert.equal(fake.seen.chatCalls, 0, "不该把不认识的模型发到上游")
 })
 
@@ -290,6 +293,9 @@ test("空 messages 回 400，不发请求", async () => {
   })
   assert.equal(res.status, 400)
   assert.equal(fake.seen.chatCalls, 0)
+  const body = await res.json()
+  assert.equal(body.model, "claude-opus-5-5")
+  assert.equal(res.headers.get("x-magpie-error-model"), "claude-opus-5-5")
 })
 
 test("max_tokens 超过模型上限时夹住，不交给上游去报 400", async () => {
@@ -363,4 +369,42 @@ test("上游回 400 且错误体是密文：用户看到翻译后的话，不是
   assert.equal(res.status, 400)
   assert.match(body.error.message, /这个模型今天用完了/)
   assert.doesNotMatch(body.error.message, /^[A-Za-z0-9+/=]{20,}$/, "不能把 base64 当错误信息")
+  assert.equal(body.model, "claude-opus-5-5")
+  assert.equal(res.headers.get("x-magpie-error-model"), "claude-opus-5-5")
+})
+
+test("上游 400/404/429 错误带模型 id：JSON 与 x-magpie-error-model 头", async () => {
+  const cases = [
+    [400, '{"error":{"message":"bad request"}}'],
+    [404, "not found"],
+    [429, "reached_token_limit"],
+  ]
+  for (const [status, errText] of cases) {
+    reset()
+    const server = crypto.createECDH("prime256v1")
+    server.generateKeys()
+    const transport = {
+      async fetch(url) {
+        if (url.endsWith("/key-exchange")) {
+          return new Response(
+            JSON.stringify({ result: { serverEphemeralPublicKey: server.getPublicKey().subarray(1).toString("base64"), encryptedSharedSecret: "k" } }),
+            { status: 200 },
+          )
+        }
+        return new Response(errText, { status })
+      },
+    }
+    const hooks = await DiaPlugin({ transport })
+    const loader = await hooks.auth.loader(AUTH)
+    const res = await loader.fetch("https://x/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "claude-opus-5-5", messages: [{ role: "user", content: "hi" }], max_tokens: 8 }),
+    })
+    const body = await res.json()
+    assert.equal(res.status, status, `${status}: HTTP 状态要原样`)
+    assert.equal(body.model, "claude-opus-5-5", `${status}: 顶层 model`)
+    assert.equal(body.error.model, "claude-opus-5-5", `${status}: error.model`)
+    assert.equal(res.headers.get("x-magpie-error-model"), "claude-opus-5-5", `${status}: 响应头`)
+  }
 })

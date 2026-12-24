@@ -71,7 +71,7 @@ export const MODELS = Object.freeze([
   { id: "claude-opus-4-6", name: "Claude Opus 4.6", context: 200000, output: 32000, reasoning: true },
   { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", context: 200000, output: 16384, reasoning: true },
   { id: "claude-sonnet-5", name: "Claude Sonnet 5", context: 200000, output: 16384, reasoning: true },
-  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", context: 200000, output: 8192, reasoning: false },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", context: 200000, output: 8192, reasoning: true },
 ])
 
 /** 计费用的单位名，原样来自 Dia 的定价页。 */

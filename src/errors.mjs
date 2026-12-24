@@ -39,15 +39,19 @@ export function describe(err) {
   return { code: CODES.UPSTREAM, message: String(err?.message || err), status: 0 }
 }
 
-/** Anthropic 的错误信封；magpie 会把 message 原样显示给用户。 */
-export function anthropicError(err, fallbackStatus = 502) {
+/** Anthropic 的错误信封；magpie 会把 message 原样显示给用户。
+ *  传入 model 时在顶层与 error 里都写上发往上游的模型 id，
+ *  这样 400/404/429 也能看出是哪个 id 出的错。 */
+export function anthropicError(err, fallbackStatus = 502, model = "") {
   const { code, message, status } = describe(err)
   const httpStatus = status >= 400 && status < 600 ? status : fallbackStatus
+  const modelField = model ? { model: String(model) } : {}
   return {
     status: httpStatus,
     body: {
       type: "error",
-      error: { type: code.replace(/^dia_/, ""), message, code },
+      ...modelField,
+      error: { type: code.replace(/^dia_/, ""), message, code, ...modelField },
     },
   }
 }

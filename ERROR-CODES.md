@@ -4,8 +4,10 @@
 `src/errors.mjs` 的 `CODES` 为准。插件把错误按 Anthropic 的信封吐回 magpie：
 
 ```json
-{ "type": "error", "error": { "type": "counterabuse", "message": "…", "code": "dia_counterabuse" } }
+{ "type": "error", "model": "claude-opus-5-5", "error": { "type": "counterabuse", "message": "…", "code": "dia_counterabuse", "model": "claude-opus-5-5" } }
 ```
+
+错误响应同时带 `x-magpie-error-model` 响应头，值为发往上游的实际模型 id；本地拦截（未登录、冷却、未知模型 404、空 messages 400）和上游 400/404/429 都能看出是哪个 id 导致的。
 
 | code | HTTP | 意思 | 用户该做什么 |
 |---|---|---|---|

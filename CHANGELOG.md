@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.1.3 — 2026-12-24 模型 id 排查：haiku 推理位、报错带模型 id
+
+- **排查结论（无 OfficeAce 式映射错误）**：7 个公开 id（`claude-opus-5-5` / `claude-opus-5` / `claude-opus-4-8` / `claude-opus-4-6` / `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5`）的 `api.id` 与发往上游的 `payload.model` 一一相同，没有别名映射或回退旧裸 id；没有静态「不可用/已下线」列表。
+- **能力位**：`claude-haiku-5-5` 的 `reasoning` 由 `false` 改为 `true` —— 交接卡与 README 记录的 2026-12-09 真对话「haiku 真回了 thinking + 正文」，且请求体对所有模型都发 `thinking: adaptive`；写死 `false` 会让宿主隐藏推理档。
+- **报错带模型 id**：`anthropicError` 接受第三个参数 `model`，JSON 顶层与 `error` 对象补 `model`；`index.mjs` 用统一 `errorResponse` 给本地拦截与上游 400/404/429 等错误响应加 `x-magpie-error-model` 头（实际发往上游的 id，未知模型 404 为请求里的 id）。鉴权 `X-Magpie-Sign-In` 与 `Retry-After` 头保持不变。
+- **用例**：`tests/plugin.test.mjs` 新增目录一致性断言（api.id / payload.model 等于公开 id、7 个模型 reasoning 都 true）；`tests/errors.test.mjs` 新增错误信封带 model；`tests/e2e.test.mjs` 新增未知模型 404、空 messages 400、上游 400/404/429 带 `x-magpie-error-model` 与 `model` / `error.model`；173 → 176 用例全过。
+- **未验证**：Dia 未登录且旧账号 2026-12-09 曾被 470 标记，本轮未向 Dia 上游发请求、未做 3426 实发；haiku 推理位依据 2026-12-09 真对话记录，未重新实发复验。
+
 ## 0.1.2 — 未发布（2026-12-23）
 
 空回合三分类：把「200 只有 message_start + 私有事件」拆成 taint / metadata-plain / no-metadata 三种，只加分类与日志，**行为不变**（不加错误码、不改协议与 HTTP 形状、不重试、不计熔断）。
